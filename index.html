@@ -478,16 +478,36 @@ var player=null;
 var keys={left:false,right:false,jump:false,run:false,atk:false,ult:false};
 var jumpQueued=0,atkQueued=0,dashQueued=0,ultQueued=0,energy=0;
 var bossSkin=false,shake=0,darkAmt=0;
+/* monsters already defeated in this level attempt: they must NOT respawn
+   when the hero revives at a checkpoint (only a fresh level start resets this) */
+var defeatedEnemies={};
+function enemyKey(e){return e.kind+'@'+e.baseX+','+e.baseY;}
 
 function newPlayer(){
   return {x:2*T,y:H-T*2-60,w:38,h:52,vx:0,vy:0,face:1,onGround:false,coyote:0,big:false,inv:0,dead:0,anim:0,squash:0,landT:0,atkCd:0,atkAnim:0,hearts:5,dashT:0,dashCd:0,ultAnim:0,ultMsgT:0};
 }
-function loadLevel(idx,keepStats,respawnX){
+function loadLevel(idx,keepStats,respawnX,isRespawn){
   levelIdx=idx;L=buildLevel(idx);player=newPlayer();
   checkpointX=respawnX||0;
   if(respawnX){
     player.x=respawnX*T;
     L.checkpoints.forEach(function(c){c.on=c.x<=respawnX;});
+  }
+  if(isRespawn){
+    /* Reviving at a checkpoint (or the level start) must be safe:
+       1) monsters already defeated stay defeated — no refreshing;
+       2) a safe zone around the revive point: nothing spawns within
+          6 tiles of it, so no monster camps the checkpoint. */
+    var spawnPx=player.x;
+    L.enemies=L.enemies.filter(function(e){
+      if(defeatedEnemies[enemyKey(e)])return false;
+      if(Math.abs(e.baseX-spawnPx)<6*T){defeatedEnemies[enemyKey(e)]=true;return false;}
+      return true;
+    });
+    player.inv=88; /* brief spawn protection, hero flashes */
+    floater(player.x+19,player.y-30,respawnX?'🏁 存档点复活 · 安全区':'复活 · 安全区','#7CFC00');
+  }else{
+    defeatedEnemies={};
   }
   camX=Math.max(0,Math.min(L.width-W,player.x-W*0.38));
   shake=0;darkAmt=0;
@@ -557,7 +577,9 @@ function afterDeath(){
     startBtn.textContent='↻ 重新开始';
     overlay.classList.remove('hidden');
   }else{
-    loadLevel(levelIdx,true,checkpointX);state='play';
+    /* record any monster killed on the same frame the hero died */
+    if(L)L.enemies.forEach(function(e){if(e.dead)defeatedEnemies[enemyKey(e)]=true;});
+    loadLevel(levelIdx,true,checkpointX,true);state='play';
   }
 }
 function winLevel(){
@@ -1152,7 +1174,7 @@ function update(){
 
   /* enemies */
   L.enemies.forEach(function(e){
-    if(e.dead){e.dead++;return;}
+    if(e.dead){defeatedEnemies[enemyKey(e)]=true;e.dead++;return;}
     e.ph+=0.12;
     if(e.kind==='fly'){
       e.x+=e.vx;
@@ -1183,7 +1205,7 @@ function update(){
         });
       }
     }
-    if(e.y>H+80)e.dead=999;
+    if(e.y>H+80){e.dead=999;defeatedEnemies[enemyKey(e)]=true;}
     /* player contact */
     if(overlap(p,e)&&state==='play'){
       var stomp=p.vy>1&&(p.y+p.h)-e.y<26;
