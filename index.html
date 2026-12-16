@@ -165,15 +165,15 @@ function buildLevel(idx){
     enemy(12);enemy(22);enemy(28,'turtle');enemy(41);enemy(47);enemy(54,'turtle');enemy(62,'fast');enemy(70);
     spike(31,2);spike(58,2);checkpoint(39);
     L.flagX=77*T;L.width=80*T;
-  }else if(idx===1){
-    ground(0,14);ground(16,12);ground(30,10);ground(42,14);ground(58,10);ground(70,16);
-    qrow(5,3,'?B?');plat(10,5,3);coinRow(10,7,3);
-    pipe(18,3);pipe(34,2);pipe(48,4);pipe(62,3);
-    plat(22,4,4);qrow(23,7,'F?');coinArc(14,2,4);coinArc(28,2,4);coinRow(37,4,4);coinArc(40,2,4);coinArc(56,2,4);coinArc(68,2,4);
-    plat(52,6,4);coinRow(52,8,4);qrow(44,3,'B?B');qrow(74,3,'?F?');
+  }else if(idx===1){ /* 1-2 黄昏: no ceiling over spikes, no 4-high pipe, no spikes glued to a pipe landing */
+    ground(0,15);ground(17,11);ground(30,10);ground(42,15);ground(58,11);ground(70,16);
+    qrow(5,3,'?B?');plat(10,7,3);coinRow(10,9,3);
+    pipe(18,3);pipe(34,2);pipe(48,3);pipe(62,3);
+    plat(22,4,4);qrow(23,7,'F?');coinArc(15,2,4);coinArc(28,2,4);coinRow(37,4,4);coinArc(40,2,4);coinArc(56,2,4);coinArc(68,2,4);
+    plat(52,7,4);coinRow(52,9,4);qrow(44,3,'B?B');qrow(74,3,'?F?');
     stairs(78,5,1);
-    enemy(9);enemy(20,'turtle');enemy(25,'hop');enemy(32);enemy(38,'turtle');enemy(45);enemy(50,'turtle');enemy(60,'fast');enemy(66,'turtle');enemy(73);enemy(76,'turtle');
-    spike(11,2);spike(52,2);spike(64,2);checkpoint(43);
+    enemy(9);enemy(20,'turtle');enemy(25,'hop');enemy(32);enemy(38,'turtle');enemy(45);enemy(60,'fast');enemy(66,'turtle');enemy(73);enemy(76,'turtle');
+    spike(11,2);spike(53,1);checkpoint(43);
     L.flagX=84*T;L.width=87*T;
   }else if(idx===2){
     ground(0,12);ground(14,10);ground(26,12);ground(40,10);ground(52,12);ground(66,22);
