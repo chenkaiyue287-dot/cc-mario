@@ -231,6 +231,18 @@
   .buyBtn:active{transform:translateY(3px);box-shadow:0 1px 0 #8a5a00}
   .buyBtn:disabled{background:#c3cede;border-color:#5a6b82;color:#5a6b82;box-shadow:0 4px 0 #5a6b82;cursor:default}
   .buyBtn.wearing{background:linear-gradient(#7ed957,#3fae4a);border-color:#1e6b28;color:#fff;box-shadow:0 4px 0 #1e6b28}
+  .buyBtn.poorBtn{background:linear-gradient(#d7dee9,#aebdd2);border-color:#5a6b82;color:#5a6b82;box-shadow:0 4px 0 #5a6b82}
+  .buyBtn.poorBtn:active{transform:translateY(3px);box-shadow:0 1px 0 #5a6b82}
+  .shopCard.opened .ownBadge{animation:badgePop .5s ease}
+  @keyframes badgePop{40%{transform:scale(1.35) rotate(-4deg)}}
+  .coinFly{position:fixed;z-index:80;pointer-events:none;width:26px;height:26px;margin:-13px 0 0 -13px}
+  .spendFloat{position:fixed;z-index:81;pointer-events:none;transform:translateX(-50%);
+    font-family:"ZCOOL QingKe HuangYou","PingFang SC",sans-serif;font-size:30px;letter-spacing:1px;color:#e63b2e;
+    text-shadow:0 2px 0 #fff,2px 0 0 #fff,-2px 0 0 #fff,0 -2px 0 #fff,0 4px 0 rgba(143,29,20,.45);
+    animation:spendFloat .95s ease-out forwards}
+  @keyframes spendFloat{0%{opacity:0;transform:translate(-50%,6px) scale(.7)}
+    18%{opacity:1;transform:translate(-50%,0) scale(1.15)}
+    100%{opacity:0;transform:translate(-50%,-52px) scale(1)}}
   .useBtn{flex:0 0 auto;cursor:pointer;background:linear-gradient(#7ed957,#3fae4a);border:3.5px solid #1e6b28;
     border-radius:12px;color:#fff;padding:8px 13px 10px;box-shadow:0 4px 0 #1e6b28;
     font-family:"ZCOOL QingKe HuangYou","PingFang SC",sans-serif;font-size:18px;letter-spacing:2px}
@@ -318,6 +330,8 @@
   }
   @media (prefers-reduced-motion:reduce){
     .shopMascot{animation:none}
+    .coinFly,.spendFloat{display:none}
+    .shopBalance.pop,.shopCard.shake,.shopCard.opened{animation:none}
   }
 </style>
 </head>
@@ -2375,14 +2389,19 @@ function balancePop(){
   el.classList.remove('pop');void el.offsetWidth;el.classList.add('pop');
 }
 function cardHTML(c){
+  /* every product always shows name + icon + price + description;
+     unaffordable items stay tappable so the tap can explain why (denyBuy),
+     but they are visibly locked out and can never be charged */
+  var poor=c.price!==null&&c.price>0&&coins<c.price&&!c.owned;
   return '<div class="shopCard" data-card="'+c.id+'">'+
     '<div class="cardTitle">'+c.name+'</div>'+
     '<div class="cardIcon">'+(c.badge?'<span class="ownBadge">'+c.badge+'</span>':'')+c.iconHTML+'</div>'+
     '<div class="cardDesc">'+c.desc+'</div>'+
-    '<div class="cardPrice'+(c.price!==null&&coins<c.price&&!c.owned?' poor':'')+'">'+
-      (c.price===null?'👑 专属':c.price===0?'免费':'<span class="coinIco sm"></span>'+c.price)+'</div>'+
+    '<div class="cardPrice'+(poor?' poor':'')+'">'+
+      (c.price===null?'👑 不可购买':c.price===0?'免费':'<span class="coinIco sm"></span>'+c.price)+'</div>'+
     '<div class="cardBtns">'+
-      '<button type="button" class="buyBtn'+(c.wearing?' wearing':'')+'" data-act="buy" data-id="'+c.id+'"'+(c.disabled?' disabled':'')+'>'+c.btn+'</button>'+
+      '<button type="button" class="buyBtn'+(c.wearing?' wearing':'')+(poor?' poorBtn':'')+'" data-act="buy" data-id="'+c.id+'"'+
+        (c.disabled?' disabled':'')+'>'+c.btn+'</button>'+
       (c.canUse?'<button type="button" class="useBtn" data-act="use" data-id="'+c.id+'">使用</button>':'')+
     '</div></div>';
 }
@@ -2395,7 +2414,8 @@ function renderShop(){
   if(shopCat==='item'){
     cards=SHOP_ITEMS.map(function(it){
       return {id:it.id,name:it.name,desc:it.desc,price:it.price,iconHTML:ICONS[it.icon],
-        badge:bag[it.id]>0?'背包 ×'+bag[it.id]:'',btn:'购买',
+        badge:bag[it.id]>0?'🎒背包 ×'+bag[it.id]:'',
+        btn:coins<it.price?'金币不足':'购买',
         canUse:bag[it.id]>0&&it.id!=='shield'};
     });
   }else if(shopCat==='skin'){
@@ -2403,22 +2423,23 @@ function renderShop(){
       var sk=null;SKINS.forEach(function(x){if(x.id===ss.id)sk=x;});
       var un=skinUnlocked(sk),wearing=skinId===sk.id;
       return {id:sk.id,name:sk.name.replace(/^[^\u4e00-\u9fa5]+/,''),desc:ss.desc,
-        price:un?0:ss.price,owned:un,wearing:wearing,
+        price:ss.price,owned:un,wearing:wearing,
         iconHTML:'<span class="skinFig'+(un?'':' locked')+'" style="background-image:url('+sk.src+')"></span>',
-        badge:wearing?'穿着中':(un?'已解锁':''),
-        btn:wearing?'✓ 穿着中':(un?'换上':(ss.price===null?'未解锁':'购买')),
+        badge:wearing?'穿着中':(un?'永久已解锁':''),
+        btn:wearing?'✓ 穿着中':(un?'换上':(ss.price===null?'未解锁':(coins<ss.price?'金币不足':'购买'))),
         disabled:wearing||(!un&&ss.price===null)};
     });
   }else if(shopCat==='skill'){
     cards=SHOP_SKILLS.map(function(sk){
       var un=skills[sk.id];
-      return {id:sk.id,name:sk.name,desc:sk.desc,price:un?0:sk.price,owned:un,
-        iconHTML:ICONS[sk.icon],badge:un?'已解锁':'',
-        btn:un?'✓ 已解锁':'购买',disabled:un};
+      return {id:sk.id,name:sk.name,desc:sk.desc,price:sk.price,owned:un,
+        iconHTML:ICONS[sk.icon],badge:un?'永久已解锁':'',
+        btn:un?'✓ 已解锁':(coins<sk.price?'金币不足':'购买'),disabled:un};
     });
   }else{
     cards=SHOP_CHESTS.map(function(ch){
-      return {id:ch.id,name:ch.name,desc:ch.desc,price:ch.price,iconHTML:ch.icon,btn:'开箱'};
+      return {id:ch.id,name:ch.name,desc:ch.desc,price:ch.price,iconHTML:ch.icon,
+        btn:coins<ch.price?'金币不足':'开箱'};
     });
   }
   document.getElementById('shopCards').innerHTML=cards.map(cardHTML).join('');
@@ -2430,12 +2451,70 @@ function shakeCard(id){
 }
 function denyBuy(price,id){
   sBlock();shakeCard(id);
-  shopMsg('金币不够啦，还差 '+(price-coins)+' 枚——去关卡里收集金币（每枚 +10），或开个宝箱碰碰运气！');
+  shopMsg('金币不足，购买失败（没有扣款）！还差 '+(price-coins)+' 枚——去关卡里收集金币（每枚 +10）再来买吧。');
+}
+var coinAnimToken=0;
+function coinDeductAnim(price,cardId,fromCoins){
+  /* 购买成功金币扣除动画: coins fly out of the balance pill over to the
+     purchased card (paying), a red "-price" floats up, and the balance
+     counts down to the new total */
+  balancePop();
+  var shop=document.getElementById('shop');
+  var bal=document.getElementById('shopBalance');
+  var balCoin=document.getElementById('shopCoin');
+  if(!shop||!bal||!balCoin)return;
+  var reduced=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(reduced){balCoin.textContent=coins;return;}
+  var br=bal.getBoundingClientRect();
+  var tx=br.left+26,ty=br.top+br.height/2;
+  var card=document.querySelector('[data-card="'+cardId+'"]');
+  var sx=tx,sy=ty+90;
+  if(card){var cr=card.getBoundingClientRect();sx=cr.left+cr.width/2;sy=cr.top+cr.height/2;}
+  var float=document.createElement('div');
+  float.className='spendFloat';float.textContent='-'+price;
+  float.style.left=(br.left+br.width/2)+'px';float.style.top=(br.top-8)+'px';
+  shop.appendChild(float);
+  setTimeout(function(){if(float.parentNode)float.parentNode.removeChild(float);},1000);
+  for(var i=0;i<6;i++)(function(i){
+    var c=document.createElement('span');
+    c.className='coinIco coinFly';
+    c.style.left=tx+'px';c.style.top=ty+'px';
+    shop.appendChild(c);
+    var dx=sx-tx+(Math.random()*36-18),dy=sy-ty+(Math.random()*24-12);
+    if(c.animate){
+      c.animate([
+        {transform:'translate(0,0) scale(1)',opacity:1},
+        {transform:'translate('+(dx*0.55)+'px,'+(dy*0.55-46)+'px) scale(.85)',opacity:1,offset:.55},
+        {transform:'translate('+dx+'px,'+dy+'px) scale(.45)',opacity:.15}
+      ],{duration:560,delay:i*50,easing:'cubic-bezier(.3,.7,.4,1)',fill:'forwards'});
+    }
+    setTimeout(function(){if(c.parentNode)c.parentNode.removeChild(c);},560+i*50+80);
+  })(i);
+  var token=++coinAnimToken,t0=null;
+  balCoin.textContent=fromCoins;
+  function tick(ts){
+    if(token!==coinAnimToken)return; /* a newer purchase owns the counter */
+    if(t0===null)t0=ts;
+    var p=Math.min(1,(ts-t0)/650),ease=1-Math.pow(1-p,3);
+    /* target reads live `coins`, so a chest payout landing mid-animation
+       still settles on the true final balance */
+    balCoin.textContent=Math.round(fromCoins+(coins-fromCoins)*ease);
+    if(p<1)requestAnimationFrame(tick);
+    else balCoin.textContent=coins;
+  }
+  requestAnimationFrame(tick);
 }
 function spendCoins(price,id){
   if(coins<price){denyBuy(price,id);return false;}
-  coins-=price;balancePop();updateHUD();
+  var fromCoins=coins;
+  coins-=price;
+  coinDeductAnim(price,id,fromCoins);
+  updateHUD();
   return true;
+}
+function markBought(id){
+  var el=document.querySelector('[data-card="'+id+'"]');
+  if(el)el.classList.add('opened');
 }
 function rollChest(id){
   var r=Math.random(),gain=0,txt='';
@@ -2465,24 +2544,29 @@ function buyInShop(id){
     var it=null;SHOP_ITEMS.forEach(function(x){if(x.id===id)it=x;});
     if(!it||!spendCoins(it.price,id))return;
     bag[id]++;sCoin();setTimeout(sPower,90);
-    shopMsg('购买成功！'+it.name+' 已放入背包（×'+bag[id]+'）。'+it.useHint+'。');
+    shopMsg('购买成功！'+it.name+' 已放入🎒背包（×'+bag[id]+'，背包共 '+bagTotal()+' 件）。'+it.useHint+'。');
   }else if(shopCat==='skin'){
     var ss=null,sk=null;
     SHOP_SKINS.forEach(function(x){if(x.id===id)ss=x;});
     SKINS.forEach(function(x){if(x.id===id)sk=x;});
     if(!sk)return;
-    if(skinUnlocked(sk)){setSkin(id,true);shopMsg('换上「'+sk.name+'」啦，攻击波颜色也跟着变！');renderShop();return;}
+    if(skinUnlocked(sk)){ /* permanent unlock: equipping again never re-charges */
+      setSkin(id,true);
+      shopMsg('「'+sk.name+'」已永久解锁，换上啦，不会重复扣款！攻击波颜色也跟着变。');
+      renderShop();return;
+    }
     if(ss.price===null){sBlock();shakeCard(id);shopMsg('「灭霸兔女郎」是打败 2-4 灭霸的专属奖励，金币买不到哦！');return;}
     if(!spendCoins(ss.price,id))return;
     shopSkins[id]=true;sCoin();setTimeout(sPower,90);
     setSkin(id,true);refreshSkinUI();
-    shopMsg('解锁并换上「'+sk.name+'」！商店专属皮肤到手。');
+    shopMsg('永久解锁并换上「'+sk.name+'」！以后换装免费，不会重复扣款。');
   }else if(shopCat==='skill'){
     var sg=null;SHOP_SKILLS.forEach(function(x){if(x.id===id)sg=x;});
-    if(!sg||skills[id])return;
+    if(!sg)return;
+    if(skills[id]){shopMsg('技能「'+sg.name+'」已永久解锁，不会重复扣款。');return;}
     if(!spendCoins(sg.price,id))return;
     skills[id]=true;sCoin();setTimeout(sPower,90);
-    shopMsg('技能「'+sg.name+'」已永久解锁：'+sg.desc+'。');
+    shopMsg('技能「'+sg.name+'」已永久解锁：'+sg.desc+'。不会重复扣款。');
   }else{
     var ch=null;SHOP_CHESTS.forEach(function(x){if(x.id===id)ch=x;});
     if(!ch||!spendCoins(ch.price,id))return;
@@ -2494,7 +2578,7 @@ function buyInShop(id){
     shopMsg('🎉 '+ch.name+'：'+txt+'（余额 '+coins+' 金币）');
     updateHUD();return;
   }
-  renderShop();updateHUD();
+  renderShop();updateHUD();markBought(id);
 }
 function useItem(id){
   if(bag[id]<=0){if(shopOpen)shopMsg('背包里没有这个道具，先买一个吧！');return false;}
