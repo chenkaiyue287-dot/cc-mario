@@ -670,7 +670,7 @@
       </div>
       <div class="coopBar" id="coopBar">
         <div class="coopTitle">👥 双人联机 · 同关合作</div>
-        <div class="coopHint">两人打开同一个游戏链接：一人点「创建房间」，等出现「房间开好了」再把 6 位房间码发给朋友；朋友输入房间码点「加入房间」。连接时两边都别切后台、别锁屏，一般几秒连上。连上后房主选关、点开始，两人进同一关一起打。联机中按 T 或点上方「👥传送队友」飞到队友身边，倒下会在队友身边复活。连不上就退出联机重开房间，或换个网络（WiFi/流量）再试。</div>
+        <div class="coopHint">两人打开同一个游戏链接：一人点「创建房间」，等出现「房间开好了」再把 6 位房间码发给朋友；朋友输入房间码点「加入房间」。连接时两边都别切后台、别锁屏，一般几秒连上。连上后房主选关、点开始，两人进同一关一起打。联机中按 T 或点上方「👥传送队友」飞到队友身边，倒下会在队友身边复活。连不上先确认两边都是最新版链接，再退出联机重开房间，或换个网络（WiFi/流量）再试。</div>
         <div class="coopRow">
           <button type="button" id="coopCreateBtn">🏠 创建房间</button>
           <input id="coopCodeInput" placeholder="房间码" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false">
@@ -6346,12 +6346,13 @@ function coopMakeCode(){
   for(var i=0;i<6;i++)c+=abc[Math.floor(Math.random()*abc.length)];
   return c;
 }
-/* 联机通道:双路并行,哪条先通走哪条。
-   旧版只走 PeerJS 云信令+谷歌 STUN,国内 4G/宽带常连不上(信令或打洞被墙)。
-   现在同时走:① EMQX/HiveMQ 公共 MQTT 信令 + WebRTC 直连(国内可达)
-   ② PeerJS 云信令(备用)。ICE 里带国内可达的 STUN(小米/Cloudflare)
-   和 TURN 中继(openrelay,含 443/TCP),移动网络 CGNAT 下也能中继连通。 */
-var COOP_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+/* 联机通道:多路并行,哪条先通走哪条。
+   ① EMQX 国内/国际 + HiveMQ 公共 MQTT 信令 + WebRTC 直连
+   ② PeerJS 云信令(备用)
+   ③ MQTT 中继兜底:两台手机都在移动网络(CGNAT)时 WebRTC 打洞常失败、
+      免费 TURN 也不稳定,直连 8 秒没通就自动把游戏数据走 MQTT 中继,
+      不再依赖打洞,只要信令通就一定连得上。 */
+var COOP_BROKERS=['wss://broker-cn.emqx.io:8084/mqtt','wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
 function coopIceServers(){
   return [
     {urls:'stun:stun.miwifi.com:3478'},
@@ -6386,7 +6387,7 @@ function coopCheckSignalFail(){
 function coopCreate(){
   startBGM();
   if(coopBusy()){coopStatus('已经在联机中了，先点「退出联机」再重新开房。','bad');return;}
-  coop.host=true;coop.leaving=false;coop.createTries=0;coop.peerFailed=false;coop.peerReady=false;
+  coop.host=true;coop.leaving=false;coop._foundShown=false;coop.createTries=0;coop.peerFailed=false;coop.peerReady=false;
   coop.code=coopMakeCode();coop.guestId='';
   coopStatus('正在创建房间…');
   coopStartHostTransports();
@@ -6447,7 +6448,7 @@ function coopJoin(){
   if(!/^[A-Z0-9]{6}$/.test(code)){
     coopStatus('❌ 房间码是 6 位字母/数字，检查一下再点加入。','bad');sBlock();return;
   }
-  coop.host=false;coop.leaving=false;coop.code=code;coop.peerFailed=false;coop.peerReady=false;
+  coop.host=false;coop.leaving=false;coop._foundShown=false;coop.code=code;coop.peerFailed=false;coop.peerReady=false;
   coop.guestId=Math.random().toString(36).slice(2,10);coop.joinAttempt=0;
   coopStatus('正在加入房间 '+code+'…（别切后台）');
   if(window.Peer)coopOpenGuestPeer();else coop.peerFailed=true;
@@ -6455,14 +6456,14 @@ function coopJoin(){
   if(coop.joinTimer)clearTimeout(coop.joinTimer);
   if(coop.joinHintTimer)clearTimeout(coop.joinHintTimer);
   coop.joinHintTimer=setTimeout(function(){
-    if(!coop.on)coopStatus('还在连接…确认房间码没输错、房主开着房间且没切后台，再等几秒。','bad');
-  },12000);
+    if(!coop.on)coopStatus('还在找房间…确认房间码没输错、房主开着房间且没切后台，双方都别锁屏。','bad');
+  },10000);
   coop.joinTimer=setTimeout(function(){
     if(!coop.on){
-      coopStatus('❌ 连接超时：确认房间码没输错、房主还开着房间，双方换个网络再试。','bad');
+      coopStatus('❌ 没找到这个房间：确认房间码没输错、房主还开着房间没切后台，双方都刷新到最新版再试。','bad');
       sBlock();coopCleanupPeer();
     }
-  },45000);
+  },30000);
   coopRefreshUI();
 }
 function coopOpenGuestPeer(){
@@ -6500,7 +6501,8 @@ function coopMqttPublish(s,topic,obj){
 }
 function coopMqttStart(broker){
   var s={broker:broker,ws:null,ready:false,closed:false,pc:null,dc:null,conn:null,
-    guestLock:'',iceQ:[],remoteSet:false,joinInt:null,pingInt:null,offerGot:false};
+    guestLock:'',iceQ:[],remoteSet:false,joinInt:null,pingInt:null,offerGot:false,
+    relayGuest:'',relayConn:null,relayTimer:null,relayResend:null,relayAcked:false};
   coop.mqtts.push(s);
   var ws;
   try{ws=new WebSocket(broker,'mqtt');}catch(e){coopMqttFail(s);return s;}
@@ -6545,7 +6547,7 @@ function coopMqttOnData(s,d){
 function coopMqttGuestJoinLoop(s){
   if(s.joinInt||s.closed)return;
   function sendJoin(){
-    if(s.closed||coop.on||s.offerGot){if(s.joinInt){clearInterval(s.joinInt);s.joinInt=null;}return;}
+    if(s.closed||coop.on){if(s.joinInt){clearInterval(s.joinInt);s.joinInt=null;}return;}
     coopMqttPublish(s,coopMqttBase()+'/h',{k:'join',from:coop.guestId,attempt:coop.joinAttempt});
   }
   sendJoin();
@@ -6572,11 +6574,40 @@ function coopMqttFlushIce(s){
   var q=s.iceQ;s.iceQ=[];
   for(var i=0;i<q.length;i++){try{s.pc.addIceCandidate(q[i]);}catch(e){}}
 }
+/* MQTT 中继通道:把游戏消息包一层走信令服务器转发,不依赖 WebRTC 打洞 */
+function coopMqttRelayActivate(s,guestId){
+  if(s.closed||s.relayConn)return s.relayConn;
+  if(coop.host)s.relayGuest=guestId||s.relayGuest;
+  var hs={};
+  var conn={open:false,_kind:'mqttrelay',_session:s,
+    on:function(ev,fn){(hs[ev]=hs[ev]||[]).push(fn);},
+    _emit:function(ev,a){var l=hs[ev]||[];for(var i=0;i<l.length;i++){try{l[i](a);}catch(e){}}},
+    send:function(msg){
+      var topic=coop.host?coopMqttBase()+'/g/'+s.relayGuest:coopMqttBase()+'/h';
+      coopMqttPublish(s,topic,{k:'data',from:coop.host?undefined:coop.guestId,msg:msg});
+    },
+    close:function(){conn.open=false;}};
+  s.relayConn=conn;
+  coopSetupConn(conn);
+  conn.open=true;conn._emit('open');
+  if(!coop.host&&coop.conn===conn){
+    /* rack 可能丢包:没收到房主数据前每 2 秒补发,房主收到任意一条就开中继 */
+    s.relayAcked=false;
+    if(s.relayResend)clearInterval(s.relayResend);
+    s.relayResend=setInterval(function(){
+      if(s.closed||s.relayAcked||!coop.on){clearInterval(s.relayResend);s.relayResend=null;return;}
+      coopMqttPublish(s,coopMqttBase()+'/h',{k:'rack',from:coop.guestId});
+    },2000);
+  }
+  return conn;
+}
 function coopMqttOnMsg(s,m){
   if(coop.leaving||!coop.code)return;
   if(coop.host){
     if(m.k==='join'&&m.from){
       if(coop.on)return;
+      /* 先回 rhello:队员确认找到房间,并开始中继兜底计时 */
+      coopMqttPublish(s,coopMqttBase()+'/g/'+m.from,{k:'rhello'});
       if(s.pc){
         /* 同一位队友重试(attempt 变大)或旧连接卡太久:放行重新握手,别卡死 */
         if((m.from===s.guestLock&&(m.attempt||0)>(s.attempt||0))||Date.now()-(s.pcAt||0)>20000)
@@ -6588,12 +6619,22 @@ function coopMqttOnMsg(s,m){
       var pc=coopMqttMakePc(s,coopMqttBase()+'/g/'+m.from);
       var dc=pc.createDataChannel('coop',{ordered:true});
       coopMqttBindDc(s,dc);
-      coopStatus('队友找到了，正在建立连接…');
+      if(!coop._foundShown){coop._foundShown=true;coopStatus('队友找到了，正在建立连接…');}
       pc.createOffer().then(function(desc){return pc.setLocalDescription(desc);})
         .then(function(){
           coopMqttPublish(s,coopMqttBase()+'/g/'+s.guestLock,
             {k:'offer',sdp:s.pc.localDescription.sdp});
         }).catch(function(){coopMqttResetPc(s);});
+    }else if(m.k==='rack'&&m.from){
+      if(!coop.on)coopMqttRelayActivate(s,m.from);
+      else if(s.relayConn&&coop.conn===s.relayConn&&m.from===s.relayGuest){
+        coopSend({t:'hello',skin:skinId,lv:charLevel});
+        coopSend({t:'welcome',lvl:picked});
+      }
+    }else if(m.k==='data'&&m.from&&m.msg){
+      if(!coop.on)coopMqttRelayActivate(s,m.from);
+      if(s.relayConn&&coop.conn===s.relayConn&&m.from===s.relayGuest)
+        s.relayConn._emit('data',m.msg);
     }else if(m.k==='answer'&&s.pc&&m.from===s.guestLock&&!s.remoteSet){
       s.pc.setRemoteDescription({type:'answer',sdp:m.sdp}).then(function(){
         s.remoteSet=true;coopMqttFlushIce(s);
@@ -6603,10 +6644,25 @@ function coopMqttOnMsg(s,m){
       else s.iceQ.push(m.cand);
     }
   }else{
-    if(m.k==='offer'&&m.sdp&&!s.pc){
+    if(m.k==='rhello'){
+      if(coop.on||s.relayTimer||s.relayConn)return;
+      if(!coop._foundShown){coop._foundShown=true;coopStatus('找到房间了，正在建立连接（直连不通会自动走中继）…');}
+      /* 给 WebRTC 直连 8 秒,没通就切 MQTT 中继,不再等到超时 */
+      s.relayTimer=setTimeout(function(){
+        s.relayTimer=null;
+        if(s.closed||coop.on)return;
+        coopMqttPublish(s,coopMqttBase()+'/h',{k:'rack',from:coop.guestId});
+        coopMqttRelayActivate(s);
+      },8000);
+    }else if(m.k==='data'&&m.msg){
+      if(!coop.on&&!s.relayConn)coopMqttRelayActivate(s);
+      if(s.relayConn&&coop.conn===s.relayConn){
+        s.relayAcked=true;
+        s.relayConn._emit('data',m.msg);
+      }
+    }else if(m.k==='offer'&&m.sdp&&!s.pc){
       s.offerGot=true;
-      if(s.joinInt){clearInterval(s.joinInt);s.joinInt=null;}
-      coopStatus('找到房间了，正在建立连接…');
+      if(!coop._foundShown){coop._foundShown=true;coopStatus('找到房间了，正在建立连接（直连不通会自动走中继）…');}
       var pc2=coopMqttMakePc(s,coopMqttBase()+'/h');
       pc2.ondatachannel=function(e){coopMqttBindDc(s,e.channel);};
       pc2.setRemoteDescription({type:'offer',sdp:m.sdp}).then(function(){
@@ -6646,18 +6702,28 @@ function coopMqttResetPc(s){
   if(s.pc){try{s.pc.close();}catch(e){}}
   s.dc=null;s.pc=null;s.conn=null;s.guestLock='';s.iceQ=[];s.remoteSet=false;s.offerGot=false;s.attempt=0;s.pcAt=0;
 }
+function coopMqttResetRelay(s){
+  if(s.relayTimer){clearTimeout(s.relayTimer);s.relayTimer=null;}
+  if(s.relayResend){clearInterval(s.relayResend);s.relayResend=null;}
+  if(s.relayConn)s.relayConn.open=false;
+  s.relayConn=null;s.relayGuest='';s.relayAcked=false;
+}
 function coopMqttCloseSession(s){
   s.closed=true;
   if(s.joinInt){clearInterval(s.joinInt);s.joinInt=null;}
   if(s.pingInt){clearInterval(s.pingInt);s.pingInt=null;}
+  coopMqttResetRelay(s);
   coopMqttResetPc(s);
   if(s.ws){try{s.ws.onopen=s.ws.onmessage=s.ws.onerror=s.ws.onclose=null;s.ws.close();}catch(e){}s.ws=null;}
   var i=coop.mqtts.indexOf(s);if(i>=0)coop.mqtts.splice(i,1);
 }
 function coopMqttFail(s){
   if(s.closed)return;
-  if(s.dc&&s.dc.readyState==='open')return; /* 数据通道已通,信令断了不影响 */
+  if(s.dc&&s.dc.readyState==='open')return; /* 直连数据通道已通,信令断了不影响 */
+  /* 中继通道就是靠这条信令传数据,它断了等于联机断了 */
+  var rc=s.relayConn,wasWinner=!!(rc&&rc.open&&coop.conn===rc&&coop.on);
   coopMqttCloseSession(s);
+  if(wasWinner)rc._emit('close');
   coopCheckSignalFail();coopRefreshUI();
 }
 function coopCleanupPeer(){
@@ -6679,6 +6745,9 @@ function coopTeardownLosers(winner){
   var list=coop.mqtts.slice();
   for(var i=0;i<list.length;i++)
     if(list[i]!==winner._session)coopMqttCloseSession(list[i]);
+  if(winner._session&&winner._session.relayTimer){
+    clearTimeout(winner._session.relayTimer);winner._session.relayTimer=null;
+  }
 }
 function coopSetupConn(conn){
   conn.on('open',function(){
@@ -6717,7 +6786,9 @@ function coopOnDisconnect(){
   coop.on=false;coop.remote=null;coop.conn=null;
   if(coop.host&&coop.code){
     /* 房主保留房间码重新监听,队友输同一个码就能重连 */
-    for(var i=0;i<coop.mqtts.length;i++)coopMqttResetPc(coop.mqtts[i]);
+    for(var i=0;i<coop.mqtts.length;i++){
+      coopMqttResetRelay(coop.mqtts[i]);coopMqttResetPc(coop.mqtts[i]);
+    }
     coop.peerFailed=false;
     coopStartHostTransports();
     coopStatus('⚠️ 队友断开了。房间码 '+coop.code+' 还在，他重新加入就能继续；你也可以单人先玩。','bad');
@@ -6974,7 +7045,11 @@ function coopTick(){
   }
   if(!coop.conn||!coop.conn.open)return;
   coop.tickN++;
-  if(coop.tickN%3===0&&player){ /* 自己的状态 20 次/秒 */
+  var relay=coop.conn._kind==='mqttrelay';
+  if(relay&&coop.tickN%30===0&&Date.now()-coop.remoteAt>25000){
+    coopOnDisconnect();return; /* 中继 25 秒没任何消息,判定断线 */
+  }
+  if(coop.tickN%(relay?6:3)===0&&player){ /* 自己的状态:直连 20 次/秒,中继 10 次/秒 */
     coopSend({t:'p',x:Math.round(player.x),y:Math.round(player.y),
       vx:coopR2(player.vx),vy:coopR2(player.vy),face:player.face,
       big:player.big?1:0,anim:coopR2(player.anim),atk:player.atkAnim,
@@ -6983,8 +7058,8 @@ function coopTick(){
       hp:Math.max(0,Math.ceil(player.hp||0)),mhp:maxHp(),
       lv:charLevel,st:state,lvl:levelIdx});
   }
-  if(coop.host&&coop.tickN%6===0&&L&&(state==='play'||state==='win'))
-    coopSend(coopBuildSnap()); /* 房主怪/Boss 快照 10 次/秒 */
+  if(coop.host&&coop.tickN%(relay?12:6)===0&&L&&(state==='play'||state==='win'))
+    coopSend(coopBuildSnap()); /* 房主怪/Boss 快照:直连 10 次/秒,中继 5 次/秒 */
   if(coop.tickN%30===0)coopRefreshUI();
 }
 function coopTeleport(){
